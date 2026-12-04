@@ -24,4 +24,5 @@ def record(conn, roll_id, tear):
         "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id, from_mm, to_mm, first_track, last_track, note",
         (roll_id, tear.from_mm, tear.to_mm, tear.first_track, tear.last_track, tear.note),
     ).fetchone()
-    return {**result, "revision": roll_archive.bump_revision(conn, roll_id)}
+    # 裂口独立版本：补记裂口不动测绘版本，当前曲线继续可用，但旧草单按新裂口避让重开。
+    return {**result, "tear_revision": roll_archive.bump_tear_revision(conn, roll_id)}

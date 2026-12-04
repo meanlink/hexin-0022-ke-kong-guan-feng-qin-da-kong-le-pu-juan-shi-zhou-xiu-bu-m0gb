@@ -23,34 +23,50 @@ def publish_heartbeat():
         stop.wait(3)
 
 
-def perform_one() -> bool:
+def claim_next() -> dict | None:
     with transaction() as conn:
         job = conn.execute(
             "SELECT id, kind, payload FROM jobs WHERE status='queued' "
             "ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED"
         ).fetchone()
         if job is None:
-            return False
+            return None
+        # 先提交 running 态：worker 在后续运算中崩溃时，任务停在 running，
+        # 可通过原拟合单的重试接口重新入队，不会产生新单据。
+        conn.execute("UPDATE jobs SET status='running' WHERE id=%s", (job["id"],))
+        return job
 
-        try:
+
+def perform(job: dict) -> None:
+    try:
+        with transaction() as conn:
             with conn.transaction():
                 result = Jsonb(run(conn, job["kind"], job["payload"]))
                 conn.execute(
                     "UPDATE jobs SET status='succeeded', result=%s, completed_at=now() WHERE id=%s",
                     (result, job["id"]),
                 )
-        except DomainError as exc:
+    except DomainError as exc:
+        with transaction() as conn:
             conn.execute(
                 "UPDATE jobs SET status='failed', error=%s, completed_at=now() WHERE id=%s",
                 (exc.detail, job["id"]),
             )
-        except Exception:
-            log.exception("Job %s failed", job["id"])
+    except Exception:
+        log.exception("Job %s failed", job["id"])
+        with transaction() as conn:
             conn.execute(
                 "UPDATE jobs SET status='failed', error='Internal calculation error', completed_at=now() WHERE id=%s",
                 (job["id"],),
             )
-        return True
+
+
+def perform_one() -> bool:
+    job = claim_next()
+    if job is None:
+        return False
+    perform(job)
+    return True
 
 
 def main():

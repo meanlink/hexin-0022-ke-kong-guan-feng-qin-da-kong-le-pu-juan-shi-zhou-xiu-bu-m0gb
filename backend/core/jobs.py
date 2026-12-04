@@ -16,6 +16,18 @@ def enqueue(conn, kind: str, payload: dict) -> dict:
     ).fetchone()
 
 
+def reset_queued(conn, job_id: int):
+    # 中断恢复：把失败或崩溃留下的 running 任务重新置为 queued，复用同一任务行。
+    row = conn.execute(
+        "UPDATE jobs SET status='queued', result=NULL, error=NULL, completed_at=NULL "
+        "WHERE id=%s AND status IN ('running', 'failed') RETURNING id",
+        (job_id,),
+    ).fetchone()
+    if row is None:
+        raise DomainError(409, "Only interrupted or failed jobs can be retried")
+    return row
+
+
 @router.get("/jobs/{job_id}")
 def detail(job_id: int, _user=Depends(allow())):
     with transaction() as conn:

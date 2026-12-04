@@ -13,6 +13,12 @@ def schedule_fit(roll_id: int, _user=Depends(allow("operator", "admin"))):
         return calibration.schedule(conn, roll_id)
 
 
+@router.post("/calibrations/{calibration_id}/retry", status_code=202)
+def retry_fit(calibration_id: int, _user=Depends(allow("operator", "admin"))):
+    with transaction() as conn:
+        return calibration.retry(conn, calibration_id)
+
+
 @router.get("/calibrations/{calibration_id}")
 def get_fit(calibration_id: int, _user=Depends(allow())):
     with transaction() as conn:

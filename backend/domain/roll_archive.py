@@ -1,6 +1,9 @@
 from core.errors import DomainError
 
-ROLL_FIELDS = "id, accession, score_name, stock_length_mm, tracks, duration_ms, hole_mm, survey_revision, state"
+ROLL_FIELDS = (
+    "id, accession, score_name, stock_length_mm, tracks, duration_ms, hole_mm, "
+    "survey_revision, tear_revision, state"
+)
 
 
 def list_rolls(conn):
@@ -41,3 +44,10 @@ def bump_revision(conn, roll_id):
         "UPDATE rolls SET survey_revision=survey_revision+1 WHERE id=%s RETURNING survey_revision",
         (roll_id,),
     ).fetchone()["survey_revision"]
+
+
+def bump_tear_revision(conn, roll_id):
+    return conn.execute(
+        "UPDATE rolls SET tear_revision=tear_revision+1 WHERE id=%s RETURNING tear_revision",
+        (roll_id,),
+    ).fetchone()["tear_revision"]

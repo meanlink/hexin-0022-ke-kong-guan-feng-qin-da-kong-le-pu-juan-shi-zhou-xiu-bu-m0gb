@@ -15,6 +15,13 @@ def by_revision(conn, roll_id, revision):
     ).fetchone()
 
 
+def by_job(conn, job_id):
+    return conn.execute(
+        "SELECT * FROM roll_calibrations WHERE job_id=%s",
+        (job_id,),
+    ).fetchone()
+
+
 def get(conn, calibration_id):
     entry = conn.execute("SELECT * FROM roll_calibrations WHERE id=%s", (calibration_id,)).fetchone()
     if entry is None:
@@ -27,6 +34,24 @@ def knots(conn, calibration_id):
         "SELECT beat_ms, scan_mm, fitted_mm, weight FROM warp_knots WHERE calibration_id=%s ORDER BY beat_ms",
         (calibration_id,),
     ).fetchall()
+
+
+def snapshot_anchors(conn, calibration_id):
+    return conn.execute(
+        "SELECT anchor_id, beat_ms, scan_mm, source, ordinal "
+        "FROM calibration_anchor_snapshots WHERE calibration_id=%s ORDER BY ordinal",
+        (calibration_id,),
+    ).fetchall()
+
+
+def reset_for_retry(conn, calibration_id):
+    # 重试复用原拟合单：清掉上一轮产物，单据本身保持同一 id、同一受理快照。
+    conn.execute("DELETE FROM warp_knots WHERE calibration_id=%s", (calibration_id,))
+    conn.execute(
+        "UPDATE roll_calibrations SET state='queued', anchor_count=NULL, weighted_rmse_mm=NULL, "
+        "largest_gap_ms=NULL, issue=NULL WHERE id=%s",
+        (calibration_id,),
+    )
 
 
 def save(conn, calibration_id, anchor_count, warp):

@@ -1,10 +1,11 @@
 from core.errors import DomainError
 
 
-def insert(conn, request, operator_id, layout):
+def insert(conn, request, operator_id, layout, tear_revision):
     order_id = conn.execute(
-        "INSERT INTO punch_orders(calibration_id, reference, operator_id) VALUES (%s, %s, %s) RETURNING id",
-        (request.calibration_id, request.reference, operator_id),
+        "INSERT INTO punch_orders(calibration_id, reference, operator_id, tear_revision) "
+        "VALUES (%s, %s, %s, %s) RETURNING id",
+        (request.calibration_id, request.reference, operator_id, tear_revision),
     ).fetchone()["id"]
     with conn.cursor() as rows:
         rows.executemany(

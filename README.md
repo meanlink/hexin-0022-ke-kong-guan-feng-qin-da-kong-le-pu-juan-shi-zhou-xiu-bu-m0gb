@@ -7,7 +7,7 @@
 | 模块 | 工作内容 |
 |---|---|
 | 卷材与测绘 | 录入卷材时长、长度、轨数和孔径。测量锚点可撤回，位置和轨道边界受卷材档案约束。每次测绘改动递增版本。 |
-| 时轴拟合 | Worker 拟合候选时轴，把原读数和加权保序后的坐标同时留档。复用同一测绘版本的申请。 |
+| 时轴拟合 | Worker 拟合候选时轴，受理时对锚点读数拍快照，把原读数和加权保序后的坐标同时留档，撤回的锚点仍可从原单追溯。复用同一测绘版本的申请；中断后用重试接口恢复，不新增拟合单。 |
 | 补孔排布 | 在锚点包围的范围内插值，不外推。考虑孔径及余隙，遮蔽触及局部撕损的孔位，同时拒绝同轨重叠。 |
 | 机台交接 | 主管确认略去的孔数。当前测绘版本、可打孔位和授权须同时满足才能放行，交接后卷材封存。 |
 
@@ -47,7 +47,7 @@ curl -fsS "$ORIGIN/rolls" -H "Authorization: Bearer $TOKEN"
 3. 09:35 发起拟合。末尾缺少销钉锚点，拟合记录进入 `needs_survey`。
 4. 09:50 复测尾段销钉得到 5500 ms、455 mm，补记后重新拟合。原先倒序的 169 mm 和 165 mm 都校正至 167 mm。
 5. 10:10 以补孔谱 `cue-17-F2.csv` 的 2600 ms 第 1 轨、3000 ms 第 4 和 9 轨拟定草单。位于 246 mm 的第 4 轨触及裂缝，转为遮蔽。
-6. 10:30 若现场新发现尾段裂口，登记 405–415 mm、第 10–12 轨。前一草单不能签发，按新测绘版本重拟合后新建草单。
+6. 10:30 若现场新发现尾段裂口，登记 405–415 mm、第 10–12 轨。只推进裂口版本，当前曲线继续有效；前一草单不能签发，直接用同一条曲线按新裂口避让、新建草单。
 7. 11:20 主管确认省略 1 孔并签发。补孔台下载两行坐标，卷材状态变成 `released`。
 
 ## 算法和接口
@@ -59,11 +59,21 @@ curl -fsS "$ORIGIN/rolls" -H "Authorization: Bearer $TOKEN"
 | 建档或查看卷材 | `POST /rolls` 或 `GET /rolls` |
 | 查看及记录测绘 | `GET /rolls/{id}/survey`、`POST /rolls/{id}/anchors`、`POST /rolls/{id}/tears` |
 | 撤回锚点 | `DELETE /rolls/{id}/anchors/{anchor_id}` |
-| 拟合测绘版本 | `POST /rolls/{id}/calibrations`、`GET /jobs/{job_id}`、`GET /calibrations/{id}` |
+| 拟合测绘版本 | `POST /rolls/{id}/calibrations`、`POST /calibrations/{id}/retry`、`GET /jobs/{job_id}`、`GET /calibrations/{id}` |
 | 建草单并核对遮蔽 | `POST /punch-orders`、`GET /punch-orders/{id}` |
 | 签发和接单 | `POST /punch-orders/{id}/sign`、`GET /punch-orders/{id}/manifest.csv` |
 
-角色枚举见 `core/access.py`、`core/auth_routes.py`、`migrations/001_core.sql`、`scripts/seed_demo.py` 和各路由授权。锚点来源见 `domain/survey_schema.py`、`domain/isotonic_warp.py` 与 `migrations/020_roll_survey.sql`。卷材、拟合与签发状态各自见 `migrations/010_roll_archive.sql`、`030_time_warp.sql` 与 `040_punch_handoff.sql`，以及 `domain/roll_archive.py`、`domain/calibration.py`、`domain/warp_store.py` 与 `domain/orders.py`。
+## 拟合与裂口的并发规则
+
+| 场景 | 系统行为 |
+|---|---|
+| 排队或运算中录入、撤回锚点 | 锚点照常生效，撤回为软删除并推进 `survey_revision`；拟合单按受理时的读数快照计算，不随现场改动重算。撤掉的点保留在原单 `anchor_snapshot` 中，并标记 `withdrawn`，仍可从原单查到。 |
+| 同一测绘版本重复发起拟合 | 直接返回既有拟合单，不新增单据、不新增任务。 |
+| 运算中断（worker 崩溃或任务失败） | 任务停在 `running` 或 `failed`，`POST /calibrations/{id}/retry` 把原任务重新入队，复用同一拟合单和同一份受理快照，不新增拟合单。 |
+| 旧单晚出结果 | 结果照常留档（节点、误差、快照均可查）；只要其 `revision` 落后于当前测绘，就不能用来开草单。 |
+| 只补记裂口 | 只推进独立的 `tear_revision`，`survey_revision` 与已拟合曲线继续可用；草单始终按最新裂口避让，并冻结受理时的裂口版本。裂口再变后旧草单签发会被拒绝，需用当前曲线重开草单。 |
+
+角色枚举见 `core/access.py`、`core/auth_routes.py`、`migrations/001_core.sql`、`scripts/seed_demo.py` 和各路由授权。锚点来源与软删除、拟合受理快照、任务恢复及裂口版本分别见 `migrations/020_roll_survey.sql` 与 `050_fit_snapshots_and_retry.sql`、`domain/survey_schema.py`、`domain/isotonic_warp.py`、`domain/anchors.py` 与 `domain/calibration.py`。卷材、拟合与签发状态各自见 `migrations/010_roll_archive.sql`、`030_time_warp.sql` 与 `040_punch_handoff.sql`，以及 `domain/roll_archive.py`、`domain/calibration.py`、`domain/warp_store.py` 与 `domain/orders.py`。
 
 ## 后端结构
 
